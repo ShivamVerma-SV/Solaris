@@ -9,7 +9,7 @@ import { AppIcon, AppIconName } from '../../../shared/ui/app-icon';
 @Component({
   selector: 'app-admin-overview', imports: [PageState, RouterLink, AppIcon],
   template: `
-    <header class="page-header"><div><span class="eyebrow">System overview</span><h1>Operations at a glance</h1><p>Current account, equipment and alert totals from the Solaris backend.</p></div></header>
+    <header class="page-header"><div><h1>Operations overview</h1><p>Manage installations, equipment and homeowner accounts.</p></div><button type="button" class="button button--secondary" [disabled]="loading()" (click)="load()">Refresh data</button></header>
     @if (loading()) { <app-page-state kind="loading" title="Loading operations" message="Collecting the latest system totals…" /> }
     @else if (error()) { <app-page-state kind="error" title="Could not load overview" [message]="error()" (retry)="load()" /> }
     @else {
@@ -19,10 +19,17 @@ import { AppIcon, AppIconName } from '../../../shared/ui/app-icon';
         }
       </section>
       <section class="content-grid content-grid--two">
-        <article class="panel"><div class="panel__header"><div><span class="eyebrow">System posture</span><h2>Monitoring status</h2></div><span class="badge badge--success">Operational</span></div>
-          <div class="health-list"><div><span>Authentication</span><strong>JWT protected</strong></div><div><span>Role enforcement</span><strong>Active</strong></div><div><span>Alert monitoring</span><strong>Configured</strong></div></div>
+        <article class="panel">
+          <div class="panel__header"><h2>Unread alerts</h2></div>
+          <p class="large-number">{{ unreadAlerts() }}</p>
+          <p class="muted">{{ unreadAlerts() ? 'Review the severity and affected installation for each alert.' : 'There are no unread alerts across homeowner accounts.' }}</p>
+          <a class="text-link" routerLink="/admin/alerts">Review alerts →</a>
         </article>
-        <article class="panel"><div class="panel__header"><div><span class="eyebrow">Attention</span><h2>Open alerts</h2></div></div><p class="large-number">{{ unreadAlerts() }}</p><p class="muted">Unread alerts across all homeowner accounts. Review severity and ownership from the Alerts workspace.</p><a class="text-link" routerLink="/admin/alerts">Review alerts →</a></article>
+        <article class="panel">
+          <div class="panel__header"><h2>Alert rules</h2></div>
+          <p class="muted">Set thresholds for low production, high consumption, low battery charge and missing device updates.</p>
+          <a class="text-link" routerLink="/admin/settings">Manage thresholds →</a>
+        </article>
       </section>
     }
   `,
