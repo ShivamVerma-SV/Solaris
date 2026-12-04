@@ -6,6 +6,18 @@ Solaris is a full-stack solar energy monitoring application for managing install
 
 Solar installations produce operational data across sites, field devices, meters, and batteries. Solaris brings that information into one role-aware application so administrators can maintain the system inventory and homeowners can inspect only their own energy data. The project focuses on clear monitoring workflows, durable telemetry history, constrained administrative changes, and authentication that remains stateless at the API layer.
 
+## Topic 34 requirements
+
+The project addresses the Smart Solar Energy Monitoring System requirements through the following implemented workflows.
+
+| Requirement | Solaris implementation |
+| --- | --- |
+| Manage solar installations | Administrators manage homeowner accounts, sites, devices and batteries. |
+| Monitor production and consumption | Homeowners view stored interval readings and compare their 24-hour energy totals in kWh. |
+| Track storage and operational conditions | Battery status, storage history and in-app alerts show the latest persisted state. |
+| Analyze energy over time | Filtered readings and daily per-site reports show production, consumption, grid imports and exports. |
+| Protect household data | Role checks protect API groups. Owner-scoped queries protect sites, readings, batteries, reports and alerts. |
+
 ## Implemented features
 
 - Account registration, login, logout, JWT access tokens, and single-use refresh-token rotation.
@@ -17,6 +29,14 @@ Solar installations produce operational data across sites, field devices, meters
 - Flyway-managed PostgreSQL schema and JDBC-based daily energy aggregation.
 - Responsive Angular UI with light/dark themes, route guards, automatic access-token refresh, and nested-route fallback.
 - A Docker Compose deployment with health checks, private service networking, graceful shutdown, and persistent PostgreSQL data.
+
+### Administrator workspace
+
+The overview links to Users, Solar Sites, Devices and Batteries. Administrators use those lists to maintain inventory, monitor unread alerts and configure alert thresholds. The service layer rejects changes that would remove the final enabled administrator or break references to historical data.
+
+### Homeowner workspace
+
+Homeowners can review their assigned sites, compare production against consumption, explore paginated energy readings, view battery charge and history, read and acknowledge alerts, and generate daily reports. They can also update their profile and change their password.
 
 ## Technology stack
 
@@ -39,6 +59,7 @@ flowchart LR
     B[Browser] -->|HTTP :80| N[Nginx + Angular]
     N -->|/api on private network| A[Spring Boot API]
     A -->|JPA, JDBC, Flyway| P[(PostgreSQL 17)]
+    X[External data acquisition] -->|Persists interval readings| P
     A -->|Refresh-token hashes + TTL| R[(Redis 7)]
     A -->|Scheduled evaluation| M[Alert monitoring]
     M --> P
@@ -47,6 +68,19 @@ flowchart LR
 Only Nginx is published to the host in the normal Compose deployment. PostgreSQL, Redis, and Spring Boot communicate using the `postgres`, `redis`, and `backend` service names on the dedicated `solaris` network.
 The default production file publishes HTTP port 80 and no database or Redis host port. Database tools such as DBeaver can connect only when `compose.dev.yaml` is included explicitly; those development bindings are limited to `127.0.0.1`.
 
+Angular owns navigation, form interaction, charts and displaying API errors. Spring MVC validates requests and the service layer applies business rules. Spring Security and repository predicates enforce access independently of the Angular routes.
+
+### Layer boundaries
+
+| Layer | Responsibility |
+| --- | --- |
+| Angular features | Render views, handle forms and call the API clients in `core/services`. |
+| REST controllers, JWT filter and CLI | Adapt HTTP or console input, delegate to a service and format the response. The filter also sets Spring Security's request context. |
+| Application services | Check the current account for access tokens, manage users and alert rules, enforce ownership and control transactions. The CLI administrator bootstrap uses the same account creation flow as the Admin API. |
+| Data access | JPA repositories manage entities and reads and writes. JDBC groups daily reports. Redis stores refresh-token records. |
+
+`LayerBoundariesTest` scans compiled production classes. It blocks persistence dependencies in REST controllers, the JWT filter, security configuration, the CLI and the alert scheduler. It also blocks HTTP and command-adapter dependencies in services. Authentication and administrator creation have isolated unit tests, and MockMvc tests exercise the integrated path.
+
 ## Repository structure
 
 ```text
@@ -54,6 +88,8 @@ Solaris/
 ├── backend/                 Spring Boot source, tests, Gradle wrapper, and Dockerfile
 │   └── src/main/resources/db/migration/
 ├── frontend/                Angular source, tests, Nginx config, and Dockerfile
+├── docs/                    Team contribution workflow and review screenshots
+├── submission/              Local review deck and reports, ignored by Git
 ├── output/api/              Postman collection and the latest live API test report
 ├── output/pdf/              API/architecture guide
 ├── compose.yaml             Production-style full-stack Compose definition
@@ -144,6 +180,43 @@ This matches the repository's existing Docker database volume. Redis uses the se
 
 Changing `DB_NAME`, `DB_USER`, or `DB_PASSWORD` does not rewrite credentials inside an already initialized PostgreSQL volume. If those values change, update the existing database role safely or select the correct existing volume instead of deleting it.
 
+### Database relationships
+
+```mermaid
+erDiagram
+    USERS ||--o{ SOLAR_SITES : owns
+    USERS ||--o{ ALERTS : receives
+    SOLAR_SITES ||--o{ DEVICES : contains
+    SOLAR_SITES ||--o{ BATTERIES : contains
+    SOLAR_SITES ||--o{ ENERGY_READINGS : records
+    DEVICES ||--o{ ENERGY_READINGS : supplies
+    SOLAR_SITES ||--o{ STORAGE_READINGS : records
+    BATTERIES ||--o{ STORAGE_READINGS : supplies
+    SOLAR_SITES o|--o{ ALERTS : contextualizes
+    DEVICES o|--o{ ALERTS : contextualizes
+    BATTERIES o|--o{ ALERTS : contextualizes
+    SYSTEM_SETTINGS {
+        bigint id PK
+        numeric low_battery_threshold
+        numeric high_consumption_threshold_kwh
+        numeric low_production_threshold_kwh
+    }
+```
+
+Energy readings are unique per device and recording timestamp. Storage readings are unique per battery and recording timestamp. Alert references to a site, device or battery are optional. One system settings row stores alert rules. Redis holds expiring refresh-token records separately from these tables.
+
+### JPA and JDBC
+
+Spring Data JPA handles inventory, profile and alert persistence, paginated readings, battery history and the energy summary. The daily report uses parameterized JDBC SQL to sum interval values by UTC date and site. The owner predicate is part of the same query, and the inclusive date filter maps to a half-open UTC timestamp interval.
+
+## Energy, telemetry and alerts
+
+- **External inverter boundary.** Inverter acquisition is outside Solaris scope. An external system may insert validated readings into PostgreSQL using the Flyway schema. Each energy row must link to its registered device and matching site, and each storage row to its registered battery and matching site. The source supplies accurate UTC timestamps and non-overlapping interval energy values. Current device last-seen and battery status fields are maintained separately from reading history.
+- **Energy totals.** The dashboard sums stored production, consumption, grid import and grid export in kWh for the previous 24 hours. The comparison shows production minus consumption, the number of source rows and the UTC window. The difference describes the period's energy balance. Grid exchange and battery behavior have separate measurements.
+- **Reading detail.** The Energy page filters by UTC calendar dates and site. Its trend uses elapsed time and shows the readings on the current table page. Daily reports summarize all rows in the selected range on the backend.
+- **Refresh and monitoring.** Dashboards fetch current persisted data when opened or refreshed. The scheduled job evaluates thresholds every 60 seconds by default. The UI has no live data stream or background dashboard polling.
+- **Alert rules.** The job checks stale device heartbeat timestamps, online batteries below the configured charge %, and the latest reading from the preceding hour for each active site. A one-hour cooldown suppresses duplicates for the same condition and asset. New energy alerts record the observed kWh, threshold, source device, reading ID and timestamp. A low-production alert identifies a threshold breach. Weather, daylight and equipment diagnosis require additional context.
+
 ## Authentication and authorization
 
 Public registration creates a `HOMEOWNER`. Login returns a short-lived access token and a longer-lived refresh token. Only a SHA-256 digest and ownership metadata for each refresh token are kept in Redis. Refresh and logout atomically consume that record, so a token cannot be reused after rotation or revocation.
@@ -152,13 +225,22 @@ Spring Security restricts `/api/admin/**` to `ADMIN` and `/api/homeowner/**` to 
 
 The Angular guards and menus provide role-appropriate navigation, but they are not the security boundary. The backend enforces every protected API call. Tokens are currently held in browser local storage, so production deployment requires a strong Content Security Policy, careful dependency review, HTTPS, and protection against script injection.
 
+### Token lifecycle
+
+1. Registration validates the payload and hashes the password with BCrypt. The password must fit BCrypt's 72 UTF-8 byte limit.
+2. Login returns signed access and refresh JWTs. The access JWT normally lasts 15 minutes and accompanies protected requests as an `Authorization: Bearer` header.
+3. On a protected 401, the Angular interceptor shares one rotation request across concurrent failures. The backend consumes the old Redis record and issues a fresh pair. The browser stores the new pair and retries the request.
+4. Logout consumes the refresh record and clears the browser session. Issued access tokens can remain valid until expiry while the account is still enabled and its token claims remain current.
+
 ## API overview
 
-The implemented endpoint groups are:
+| Base path | Key operations |
+| --- | --- |
+| `/api/auth` | POST `/register`, `/login`, `/refresh` and `/logout` |
+| `/api/admin` | CRUD for `/users`, `/sites`, `/devices` and `/batteries`. GET and PUT `/settings`. GET `/alerts`. |
+| `/api/homeowner` | GET `/sites`, `/energy/summary`, `/energy/readings`, `/storage/status`, `/storage/history`, `/reports/energy` and `/alerts`. GET or PUT `/profile`. PUT `/profile/password` and `/alerts/{id}/read`. |
 
-- `/api/auth/**` — registration, login, refresh, and logout.
-- `/api/admin/users`, `/sites`, `/devices`, `/batteries`, `/settings`, and `/alerts` — administrator operations.
-- `/api/homeowner/profile`, `/sites`, `/energy`, `/storage`, `/reports`, and `/alerts` — homeowner-scoped operations.
+Lists with pagination return `content`, a zero-based page index and total counts. REST validation and security errors return JSON with a status, message and path. Validation failures may also include field errors.
 
 The importable [Postman collection](output/api/Solaris.postman_collection.json) contains the concrete requests and payloads. The [API guide](output/pdf/Solaris_API_Guide_for_Django_Developers.pdf) provides a longer endpoint and architecture reference. Interactive OpenAPI/Swagger UI is not currently included.
 
@@ -222,14 +304,24 @@ The development UI is then available at <http://localhost:4200>; `/api` is proxi
 docker compose -f compose.yaml -f compose.dev.yaml stop postgres redis
 ```
 
+### First administrator
+
+For a running Compose deployment, use the interactive bootstrap once with a local terminal. It stays up after the prompt because it runs through Spring Boot. Stop the one-off process after it confirms the user was created.
+
+```bash
+docker compose run --rm backend create-admin
+```
+
+Public registration creates homeowners. Keep credentials in your local environment or password manager.
+
 ## Testing and build verification
 
-Backend unit and integration tests use H2 in PostgreSQL compatibility mode and do not alter the Compose database:
+The backend uses JUnit 6. Service tests exercise the business rules and MockMvc verifies HTTP behavior against H2 in PostgreSQL mode. The live HTTP script exercises a running stack with PostgreSQL and Redis.
 
 ```bash
 cd backend
-./gradlew clean test
-./gradlew clean build
+./gradlew clean test compileJava
+./gradlew jacocoTestReport
 ```
 
 Frontend checks use the committed lockfile:
@@ -253,13 +345,49 @@ curl --fail http://localhost/login >/dev/null
 curl --fail http://localhost/admin/users >/dev/null
 ```
 
-The final URL checks confirm both static serving and Angular nested-route fallback. The disposable authenticated HTTP suite can be run through the Nginx proxy from the repository root when its required controlled admin credentials are available:
+The final URL checks confirm both static serving and Angular nested-route fallback. Run the live HTTP suite from the repository root against a disposable default Compose stack. The script uses the local database configuration to create fixtures, promote a temporary admin, test both roles, and clean up.
 
 ```bash
 SOLARIS_BASE_URL=http://localhost python3 backend/scripts/live_api_e2e.py
 ```
 
 It writes its assertion report to `output/api/live-api-test-report.json` and removes its own PostgreSQL fixtures after the run.
+
+### Review 2 verification results
+
+Verified on 3 December 2026 using an isolated Compose deployment and disposable data.
+
+| Check | Actual result |
+| --- | --- |
+| Backend compilation and JUnit 6 | 52 passed, 0 failed, 0 skipped across 14 test classes |
+| Angular and Vitest | 16 passed, 0 failed across 7 spec files |
+| Angular production build | Passed. Initial bundle was 335.29 kB before transfer compression. |
+| Docker Compose | Both Compose configurations validated. PostgreSQL, Redis, Spring Boot and Nginx reached healthy status in the review stack. |
+| Live HTTP suite | 127 of 127 checks passed against PostgreSQL and Redis, including refresh rotation, logout revocation and homeowner data isolation. |
+| Browser smoke checks | 8 passed, including both role redirects, dashboard workflows, a persisted alert and table checks at 390 px. |
+| Backend coverage | JaCoCo measured 550/915 lines (60.1%) and 111/282 branches (39.4%). |
+
+The layer-separation follow-up on 4 December 2026 passed **61 JUnit 6 tests** across 16 classes, with 0 failures and 0 skipped. Java compilation, 16 Angular tests, the production build and all 127 live HTTP checks against the rebuilt PostgreSQL and Redis stack also passed. JaCoCo measured 578/922 lines (62.7%) and 114/272 branches (41.9%).
+
+Gradle writes its HTML test report to `backend/build/reports/tests/test/index.html` and JaCoCo coverage to `backend/build/reports/jacoco/test/html/index.html`. To reproduce the frontend's JUnit XML, create `submission/` from the repository root and run this command from `frontend/`.
+
+```bash
+npm test -- --watch=false --reporters=default --reporters=junit --output-file=../submission/angular-tests.xml
+```
+
+The local review run saved the live HTTP and browser smoke reports in `submission/`. That directory also holds the Review 2 presentation.
+
+## Screenshots
+
+These captures show the running application with disposable demonstration records in PostgreSQL. The figures are sample readings.
+
+| Administrator | Homeowner |
+| --- | --- |
+| ![Administrator overview with inventory totals and alert settings](docs/screenshots/admin-dashboard.png) | ![Homeowner dashboard with the 24-hour production and consumption comparison](docs/screenshots/homeowner-dashboard.png) |
+
+## Team contributions
+
+Each teammate should implement or review their assigned changes on their own branch and use their own GitHub account for pull requests and reviews. See [the contribution workflow](docs/CONTRIBUTING.md) for suggested ownership and review evidence.
 
 ## Troubleshooting
 
@@ -304,6 +432,25 @@ Nginx could not reach a healthy backend. Check `docker compose ps` and `docker c
 - Back up PostgreSQL before schema changes and verify Flyway migrations against a copy of production data.
 - Redis is part of the authentication path. Monitor it and choose an appropriate persistence/high-availability policy for a production environment.
 - Review the local-storage token model and add a restrictive Content Security Policy before an internet-facing deployment.
+
+## Known limitations
+
+- External acquisition, meter calibration and device provisioning are outside the application boundary. Repeated or cumulative source values can distort interval totals.
+- The alert job uses configured thresholds and persisted readings. Scheduled checks can lag ingestion, and a quiet or nighttime system can fall below a low-production threshold.
+- Email notification settings are stored. Alert delivery is currently in-app.
+- The comparison provides energy balance in kWh. Monetary savings require tariff data and an agreed calculation for import, export and battery use.
+
+## Viva preparation
+
+| Question | Implementation decision to explain |
+| --- | --- |
+| Where do readings come from? | An external producer writes PostgreSQL rows. Solaris reads those rows, calculates totals and evaluates alerts. |
+| How do you test without a servlet? | Call the application service directly with repository doubles. The authentication filter has separate tests for HTTP status and security context behavior. |
+| Where is homeowner isolation enforced? | Spring Security checks role. Repository and JDBC statements bind the authenticated owner ID. An unowned resource ID returns 404. |
+| Why use both JPA and JDBC? | JPA manages entities and pagination. JDBC makes the owner filter, UTC day grouping and database aggregation explicit in one query. |
+| How does refresh rotation work? | Redis atomically consumes the stored digest and owner record. A successful refresh issues a new token pair. Logout consumes the current refresh record. |
+| What does the comparison tell the user? | It explains the difference between stored production and consumption totals and gives the time range and number of readings used. |
+| How do you verify alert behavior? | The test persists a qualifying reading, runs the job twice, checks the reading details in the alert, and checks that another owner sees zero alerts. |
 
 ## Future improvements
 
