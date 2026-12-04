@@ -19,9 +19,44 @@ export class HomeownerAlerts {
   private readonly api = inject(HomeownerApiService); private readonly toast = inject(ToastService);
   readonly alerts = signal<Alert[]>([]); readonly loading = signal(true); readonly error = signal(''); readonly page = signal(0); readonly totalPages = signal(0); readonly readFilter = new FormControl<'true' | 'false' | ''>('', { nonNullable: true });
   constructor() { this.load(); }
-  load(): void { this.loading.set(true); this.api.alerts({ page: this.page(), read: this.readFilter.value === '' ? null : this.readFilter.value === 'true' }).subscribe({ next: (result) => { this.alerts.set(result.content); this.totalPages.set(result.totalPages); this.loading.set(false); }, error: (error: unknown) => { this.error.set(apiErrorMessage(error)); this.loading.set(false); } }); }
-  resetAndLoad(): void { this.page.set(0); this.load(); } change(delta: number): void { this.page.update((value) => value + delta); this.load(); }
-  markRead(alert: Alert): void { this.api.markAlertRead(alert.id).subscribe({ next: (updated) => { this.alerts.update((alerts) => alerts.map((item) => item.id === updated.id ? updated : item)); this.toast.show('Alert marked as read.', 'success'); }, error: (error: unknown) => this.toast.show(apiErrorMessage(error), 'error') }); }
+  load(): void {
+    this.loading.set(true);
+    this.error.set('');
+    const page = this.page();
+    const filter = this.readFilter.value;
+    this.api.alerts({ page, read: filter === '' ? null : filter === 'true' }).subscribe({
+      next: (result) => {
+        const lastPage = Math.max(0, result.totalPages - 1);
+        if (page > lastPage) {
+          this.page.set(lastPage);
+          this.load();
+          return;
+        }
+        this.alerts.set(result.content);
+        this.totalPages.set(result.totalPages);
+        this.loading.set(false);
+      },
+      error: (error: unknown) => {
+        this.error.set(apiErrorMessage(error));
+        this.loading.set(false);
+      },
+    });
+  }
+
+  resetAndLoad(): void { this.page.set(0); this.load(); }
+  change(delta: number): void { this.page.update((value) => value + delta); this.load(); }
+
+  markRead(alert: Alert): void {
+    this.api.markAlertRead(alert.id).subscribe({
+      next: () => {
+        // Reload so the filtered results and pagination reflect the new read state.
+        this.load();
+        this.toast.show('Alert marked as read.', 'success');
+      },
+      error: (error: unknown) => this.toast.show(apiErrorMessage(error), 'error'),
+    });
+  }
+
   label(value: string): string { return value.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()); }
   severityClass(value: string): string { return value === 'CRITICAL' ? 'error' : value === 'WARNING' ? 'warning' : 'info'; }
 }
