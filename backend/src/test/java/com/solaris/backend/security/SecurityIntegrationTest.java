@@ -1,8 +1,8 @@
 package com.solaris.backend.security;
 
+import com.solaris.backend.entity.SolarSite;
 import com.solaris.backend.entity.User;
 import com.solaris.backend.entity.UserRole;
-import com.solaris.backend.entity.SolarSite;
 import com.solaris.backend.repository.SolarSiteRepository;
 import com.solaris.backend.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,9 +13,11 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -49,6 +51,7 @@ class SecurityIntegrationTest {
     void setUp() {
         siteRepository.deleteAll();
         userRepository.deleteAll();
+        userRepository.flush();
         admin = userRepository.save(user("admin@example.com", UserRole.ADMIN));
         homeowner = userRepository.save(user("owner@example.com", UserRole.HOMEOWNER));
     }
@@ -99,7 +102,7 @@ class SecurityIntegrationTest {
                 .andExpect(status().isNoContent());
 
         User updated = userRepository.findById(homeowner.getId()).orElseThrow();
-        org.assertj.core.api.Assertions.assertThat(
+        assertThat(
                 passwordEncoder.matches("updated-password-456", updated.getPassword())).isTrue();
     }
 
@@ -223,6 +226,46 @@ class SecurityIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.productionKwh").value(0))
                 .andExpect(jsonPath("$.readingCount").value(0));
+    }
+
+
+    @Test
+    void missingAccountAndWrongPasswordReturnSameLoginError() throws Exception {
+        for (String email : new String[] {"owner@example.com", "unregistered@example.com"}) {
+            mockMvc.perform(post("/api/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"email":"%s","password":"wrong-password"}
+                                    """.formatted(email)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.message").value("Invalid email or password"))
+                    .andExpect(jsonPath("$.accessToken").doesNotExist());
+        }
+    }
+
+    @Test
+    @Transactional
+    void registrationValidatesTheBcryptByteLimit() throws Exception {
+        String boundaryPassword = "é".repeat(36);
+        String email = "multibyte@example.com";
+        String registration = """
+                {"name":"Solar Owner","email":"%s","password":"%s"}
+                """;
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(registration.formatted(email, boundaryPassword + "a")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.password[0]").value("Password must be at most 72 UTF-8 bytes"));
+        assertThat(userRepository.findByEmail(email)).isEmpty();
+
+        mockMvc.perform(post("/api/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(registration.formatted(email, boundaryPassword)))
+                .andExpect(status().isCreated());
+        User registered = userRepository.findByEmail(email).orElseThrow();
+        assertThat(registered.getRole()).isEqualTo(UserRole.HOMEOWNER);
+        assertThat(passwordEncoder.matches(boundaryPassword, registered.getPassword())).isTrue();
     }
 
     private User user(String email, UserRole role) {

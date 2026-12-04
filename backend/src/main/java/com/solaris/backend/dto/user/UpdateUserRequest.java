@@ -1,6 +1,7 @@
 package com.solaris.backend.dto.user;
 
 import com.solaris.backend.entity.UserRole;
+import com.solaris.backend.validation.BcryptPasswordLength;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;

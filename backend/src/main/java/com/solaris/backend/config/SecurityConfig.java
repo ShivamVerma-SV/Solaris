@@ -1,9 +1,8 @@
 package com.solaris.backend.config;
 
 import com.solaris.backend.security.JwtAuthenticationFilter;
-import com.solaris.backend.security.JwtService;
-import com.solaris.backend.repository.UserRepository;
 import com.solaris.backend.security.SecurityErrorWriter;
+import com.solaris.backend.service.AccessTokenAuthenticationService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -17,14 +16,12 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 @EnableWebSecurity
 public class SecurityConfig {
 
-    private final JwtService jwtService;
-    private final UserRepository userRepository;
+    private final AccessTokenAuthenticationService authenticationService;
     private final SecurityErrorWriter securityErrorWriter;
 
-    public SecurityConfig(JwtService jwtService, UserRepository userRepository,
+    public SecurityConfig(AccessTokenAuthenticationService authenticationService,
                           SecurityErrorWriter securityErrorWriter) {
-        this.jwtService = jwtService;
-        this.userRepository = userRepository;
+        this.authenticationService = authenticationService;
         this.securityErrorWriter = securityErrorWriter;
     }
 
@@ -32,8 +29,7 @@ public class SecurityConfig {
     public SecurityFilterChain defaultSecurityFilterChain(HttpSecurity http) throws Exception {
 
         JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(
-                jwtService,
-                userRepository,
+                authenticationService,
                 securityErrorWriter
         );
 

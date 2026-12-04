@@ -6,10 +6,12 @@ import com.solaris.backend.dto.user.UpdateUserRequest;
 import com.solaris.backend.dto.PageResponse;
 import com.solaris.backend.entity.User;
 import com.solaris.backend.entity.UserRole;
+import com.solaris.backend.exception.BadRequestException;
 import com.solaris.backend.exception.ConflictException;
 import com.solaris.backend.exception.ForbiddenException;
 import com.solaris.backend.exception.ResourceNotFoundException;
 import com.solaris.backend.repository.UserRepository;
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.data.domain.PageRequest;
@@ -17,11 +19,14 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.stream.Collectors;
+
 @Service
 @RequiredArgsConstructor
 public class AdminUserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final Validator validator;
 
     @Transactional(readOnly = true)
     public PageResponse<AdminUserResponse> getAllUsers(int page, int size) {
@@ -50,6 +55,26 @@ public class AdminUserService {
                 .phone(normalizeNullable(request.getPhone()))
                 .build();
         return toResponse(userRepository.save(user));
+    }
+
+    @Transactional
+    public void bootstrapAdministrator(String name, String email, String password) {
+        CreateUserRequest request = new CreateUserRequest();
+        request.setName(name.trim());
+        request.setEmail(email.trim());
+        request.setPassword(password);
+        request.setRole(UserRole.ADMIN);
+
+        // The CLI bypasses MVC, so validate the same request before using the shared create flow.
+        var violations = validator.validate(request);
+        if (!violations.isEmpty()) {
+            String errors = violations.stream()
+                    .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
+                    .sorted()
+                    .collect(Collectors.joining(", "));
+            throw new BadRequestException(errors);
+        }
+        createUser(request);
     }
 
     @Transactional

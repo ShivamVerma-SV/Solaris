@@ -4,9 +4,13 @@ import com.solaris.backend.dto.user.CreateUserRequest;
 import com.solaris.backend.dto.user.UpdateUserRequest;
 import com.solaris.backend.entity.User;
 import com.solaris.backend.entity.UserRole;
+import com.solaris.backend.exception.BadRequestException;
 import com.solaris.backend.exception.ConflictException;
 import com.solaris.backend.exception.ForbiddenException;
 import com.solaris.backend.repository.UserRepository;
+import jakarta.validation.Validation;
+import jakarta.validation.ValidatorFactory;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -24,13 +28,45 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AdminUserServiceTest {
+    private static final ValidatorFactory VALIDATORS = Validation.buildDefaultValidatorFactory();
+
     private UserRepository userRepository;
     private AdminUserService service;
 
     @BeforeEach
     void setUp() {
         userRepository = mock(UserRepository.class);
-        service = new AdminUserService(userRepository, new BCryptPasswordEncoder(4));
+        service = new AdminUserService(userRepository, new BCryptPasswordEncoder(4), VALIDATORS.getValidator());
+    }
+
+    @AfterAll
+    static void closeValidators() {
+        VALIDATORS.close();
+    }
+
+    @Test
+    void bootstrapCreatesAnEnabledAdministratorThroughNormalAccountCreation() {
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        service.bootstrapAdministrator("  New Lead  ", " LEAD@example.com ", "valid-password");
+
+        ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(saved.capture());
+        User user = saved.getValue();
+        assertThat(user.getName()).isEqualTo("New Lead");
+        assertThat(user.getEmail()).isEqualTo("lead@example.com");
+        assertThat(user.getRole()).isEqualTo(UserRole.ADMIN);
+        assertThat(user.isEnabled()).isTrue();
+        assertThat(new BCryptPasswordEncoder().matches("valid-password", user.getPassword())).isTrue();
+    }
+
+    @Test
+    void bootstrapRejectsInvalidEmailAndOversizedPasswordBeforeSaving() {
+        assertThatThrownBy(() -> service.bootstrapAdministrator("Lead", "invalid-email", "é".repeat(37)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("email:")
+                .hasMessageContaining("Password must be at most 72 UTF-8 bytes");
+        verify(userRepository, never()).save(any());
     }
 
     @Test
