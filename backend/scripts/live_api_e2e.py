@@ -25,8 +25,8 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE_URL = os.environ.get("SOLARIS_BASE_URL", "http://127.0.0.1:8080")
-REPORT_PATH = ROOT / "output" / "api" / "live-api-test-report.json"
+BASE_URL = os.environ.get("SOLARIS_BASE_URL", "http://localhost")
+REPORT_PATH = ROOT / os.environ.get("SOLARIS_REPORT_PATH", "submission/live-api-test-report.json")
 RUN_ID = f"{int(time.time())}-{os.getpid()}"
 PREFIX = f"e2e-solaris-{RUN_ID}"
 PASSWORD = "Live-Test-Password-42!"
