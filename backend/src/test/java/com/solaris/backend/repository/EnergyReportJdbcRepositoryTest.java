@@ -10,10 +10,12 @@ import com.solaris.backend.entity.UserRole;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,6 +36,9 @@ class EnergyReportJdbcRepositoryTest {
 
     @Autowired
     private EnergyReadingRepository readingRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Test
     void aggregatesDailyReadingsAndEnforcesOwnerInSql() {
@@ -57,6 +62,30 @@ class EnergyReportJdbcRepositoryTest {
         assertThat(report.getFirst().productionKwh()).isEqualByComparingTo("7.000");
         assertThat(report.getFirst().consumptionKwh()).isEqualByComparingTo("3.500");
         assertThat(report.getFirst().readingCount()).isEqualTo(2);
+    }
+
+    @Test
+    void reportGroupsByUtcDayEvenWhenTheDatabaseSessionUsesAnotherZone() {
+        User owner = userRepository.save(user("timezone@example.com"));
+        SolarSite site = siteRepository.save(site(owner, "TIMEZONE-SITE"));
+        Device device = deviceRepository.save(device(site, "TIMEZONE-INV"));
+        readingRepository.save(reading(site, device, "2026-01-10T00:30:00Z", "2.000", "1.000"));
+        readingRepository.save(reading(site, device, "2026-01-11T00:00:00Z", "9.000", "9.000"));
+        readingRepository.flush();
+
+        jdbcTemplate.execute("set time zone '-05:00'");
+        try {
+            var report = reportRepository.dailyReport(owner.getId(), site.getId(),
+                    Instant.parse("2026-01-10T00:00:00Z"), Instant.parse("2026-01-11T00:00:00Z"));
+
+            assertThat(report).singleElement().satisfies(day -> {
+                assertThat(day.date()).isEqualTo(LocalDate.parse("2026-01-10"));
+                assertThat(day.readingCount()).isEqualTo(1);
+                assertThat(day.productionKwh()).isEqualByComparingTo("2.000");
+            });
+        } finally {
+            jdbcTemplate.execute("set time zone 'UTC'");
+        }
     }
 
     private User user(String email) {

@@ -41,7 +41,7 @@ public class HomeownerEnergyService {
             Long ownerId, Long siteId, Instant from, Instant to, int page, int size) {
         TimeRange range = range(from, to);
         validateSite(ownerId, siteId);
-        var pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "timestamp"));
+        var pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "timestamp", "id"));
         var readings = siteId == null
                 ? readingRepository.findBySiteOwnerIdAndTimestampBetween(ownerId, range.from(), range.to(), pageable)
                 : readingRepository.findBySiteOwnerIdAndSiteIdAndTimestampBetween(

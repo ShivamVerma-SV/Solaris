@@ -98,8 +98,8 @@ public class AlertMonitoringService {
     private void evaluateEnergy(SystemSetting settings, Instant now, Instant duplicateCutoff) {
         Instant freshnessCutoff = now.minus(ALERT_COOLDOWN);
         for (SolarSite site : siteRepository.findByActiveTrue()) {
-            EnergyReading reading = energyReadingRepository.findTopBySiteIdOrderByTimestampDesc(site.getId())
-                    .filter(value -> value.getTimestamp().isAfter(freshnessCutoff))
+            EnergyReading reading = energyReadingRepository
+                    .findTopBySiteIdAndTimestampBetweenOrderByTimestampDescIdDesc(site.getId(), freshnessCutoff, now)
                     .orElse(null);
             if (reading == null) {
                 continue;
@@ -112,8 +112,10 @@ public class AlertMonitoringService {
                 alertRepository.save(Alert.builder()
                         .user(site.getOwner()).site(site)
                         .type(AlertType.HIGH_CONSUMPTION).severity(AlertSeverity.WARNING)
-                        .message("Energy consumption at " + site.getName()
-                                + " exceeds the configured threshold")
+                        .message("Consumption at %s was %s kWh, above the %s kWh threshold (reading #%d, %s, %s)."
+                                .formatted(site.getName(), reading.getConsumptionKwh().toPlainString(),
+                                        settings.getHighConsumptionThresholdKwh().toPlainString(),
+                                        reading.getId(), reading.getTimestamp(), reading.getDevice().getIdentifier()))
                         .build());
             }
             if (settings.isProductionAlertsEnabled()
@@ -123,8 +125,10 @@ public class AlertMonitoringService {
                 alertRepository.save(Alert.builder()
                         .user(site.getOwner()).site(site)
                         .type(AlertType.LOW_PRODUCTION).severity(AlertSeverity.WARNING)
-                        .message("Energy production at " + site.getName()
-                                + " is below the configured threshold")
+                        .message("Production at %s was %s kWh, below the %s kWh threshold (reading #%d, %s, %s)."
+                                .formatted(site.getName(), reading.getProductionKwh().toPlainString(),
+                                        settings.getLowProductionThresholdKwh().toPlainString(),
+                                        reading.getId(), reading.getTimestamp(), reading.getDevice().getIdentifier()))
                         .build());
             }
         }
