@@ -1,7 +1,8 @@
 package com.solaris.backend.security;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.JwtException;
+import com.solaris.backend.exception.AuthenticationDataUnavailableException;
+import com.solaris.backend.exception.UnauthorizedException;
+import com.solaris.backend.service.AccessTokenAuthenticationService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -11,23 +12,18 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.dao.DataAccessException;
-import com.solaris.backend.entity.User;
-import com.solaris.backend.repository.UserRepository;
 
 import java.io.IOException;
 import java.util.List;
 
-public class JwtAuthenticationFilter extends OncePerRequestFilter  {
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
-    private final JwtService jwtService;
-    private final UserRepository userRepository;
+    private final AccessTokenAuthenticationService authenticationService;
     private final SecurityErrorWriter securityErrorWriter;
 
-    public JwtAuthenticationFilter(JwtService jwtService, UserRepository userRepository,
+    public JwtAuthenticationFilter(AccessTokenAuthenticationService authenticationService,
                                    SecurityErrorWriter securityErrorWriter) {
-        this.jwtService = jwtService;
-        this.userRepository = userRepository;
+        this.authenticationService = authenticationService;
         this.securityErrorWriter = securityErrorWriter;
     }
 
@@ -52,52 +48,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter  {
         String token = header.substring(7).trim();
 
         try {
-            Claims claims = jwtService.extractClaims(token);
-
-            if (!TokenType.ACCESS.name().equals(claims.get("type", String.class))) {
-                securityErrorWriter.writeUnauthorized(request, response, "Only access tokens may authenticate API requests");
-                return;
-            }
-
-            String email = claims.getSubject();
-            String role = claims.get("role", String.class);
-            Number userIdClaim = claims.get("userId", Number.class);
-            if (email == null || role == null || userIdClaim == null) {
-                securityErrorWriter.writeUnauthorized(request, response, "Access token is invalid");
-                return;
-            }
-
-            // Re-read the user instead of trusting claims alone. Disabling an account or changing its
-            // role therefore takes effect immediately, even if an older access token has not expired.
-            User user = userRepository.findById(userIdClaim.longValue()).orElse(null);
-            if (user == null || !user.isEnabled() || !user.getEmail().equalsIgnoreCase(email)
-                    || !user.getRole().name().equals(role)) {
-                securityErrorWriter.writeUnauthorized(request, response, "Access token is no longer valid");
-                return;
-            }
-
-            var authority =
-                    new SimpleGrantedAuthority("ROLE_" + role);
-
-            var authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            new AuthenticatedUser(user.getId(), user.getEmail(), user.getRole()),
-                            null,
-                            List.of(authority)
-                    );
-
-            SecurityContextHolder
-                    .getContext()
-                    .setAuthentication(authentication);
-
-        } catch (JwtException | IllegalArgumentException exception) {
+            AuthenticatedUser user = authenticationService.authenticate(token);
+            var authority = new SimpleGrantedAuthority("ROLE_" + user.role().name());
+            var authentication = new UsernamePasswordAuthenticationToken(user, null, List.of(authority));
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+        } catch (UnauthorizedException exception) {
             SecurityContextHolder.clearContext();
-            securityErrorWriter.writeUnauthorized(request, response, "Access token is invalid or expired");
+            securityErrorWriter.writeUnauthorized(request, response, exception.getMessage());
             return;
-        } catch (DataAccessException exception) {
+        } catch (AuthenticationDataUnavailableException exception) {
             SecurityContextHolder.clearContext();
-            securityErrorWriter.writeServiceUnavailable(
-                    request, response, "Authentication data is temporarily unavailable");
+            securityErrorWriter.writeServiceUnavailable(request, response, exception.getMessage());
             return;
         }
 
