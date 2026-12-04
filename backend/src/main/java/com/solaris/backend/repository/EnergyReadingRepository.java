@@ -42,5 +42,6 @@ public interface EnergyReadingRepository extends JpaRepository<EnergyReading, Lo
             @Param("to") Instant to);
 
     @EntityGraph(attributePaths = {"site", "site.owner", "device"})
-    Optional<EnergyReading> findTopBySiteIdOrderByTimestampDesc(Long siteId);
+    Optional<EnergyReading> findTopBySiteIdAndTimestampBetweenOrderByTimestampDescIdDesc(
+            Long siteId, Instant from, Instant to);
 }

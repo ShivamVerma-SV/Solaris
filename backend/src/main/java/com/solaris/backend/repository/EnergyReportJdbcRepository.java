@@ -6,17 +6,19 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 
 @Repository
 @RequiredArgsConstructor
 public class EnergyReportJdbcRepository {
-    // Ownership is part of the SQL predicate rather than a later Java filter, so another user's
-    // telemetry never enters the report result set.
+    // Formatting with an explicit zone keeps day buckets stable across PostgreSQL and H2 sessions.
+    private static final String UTC_DAY = "cast(to_char(er.recorded_at at time zone 'UTC', 'YYYY-MM-DD') as date)";
+    // Filter by owner in SQL so another homeowner's telemetry never enters the result.
     private static final String BASE_SQL = """
-            select cast(er.recorded_at as date) as report_date,
+            select %s as report_date,
                    s.id as site_id,
                    s.name as site_name,
                    coalesce(sum(er.production_kwh), 0) as production_kwh,
@@ -29,7 +31,7 @@ public class EnergyReportJdbcRepository {
              where s.owner_id = :ownerId
                and er.recorded_at >= :fromTimestamp
                and er.recorded_at < :toTimestamp
-            """;
+            """.formatted(UTC_DAY);
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
 
@@ -38,12 +40,12 @@ public class EnergyReportJdbcRepository {
         String sql = BASE_SQL
                 // The optional clause changes only query shape; all values remain bound parameters.
                 + (siteId == null ? "" : " and s.id = :siteId\n")
-                + " group by cast(er.recorded_at as date), s.id, s.name\n"
+                + " group by " + UTC_DAY + ", s.id, s.name\n"
                 + " order by report_date asc, s.name asc";
         var parameters = new MapSqlParameterSource()
                 .addValue("ownerId", ownerId)
-                .addValue("fromTimestamp", Timestamp.from(fromInclusive))
-                .addValue("toTimestamp", Timestamp.from(toExclusive));
+                .addValue("fromTimestamp", fromInclusive.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
+                .addValue("toTimestamp", toExclusive.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
         if (siteId != null) {
             parameters.addValue("siteId", siteId);
         }

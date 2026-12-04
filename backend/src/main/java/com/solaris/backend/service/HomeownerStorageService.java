@@ -42,7 +42,7 @@ public class HomeownerStorageService {
         if (batteryId != null && batteryRepository.findByIdAndSiteOwnerId(batteryId, ownerId).isEmpty()) {
             throw new ResourceNotFoundException("Battery not found");
         }
-        var pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "timestamp"));
+        var pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "timestamp", "id"));
         var readings = batteryId == null
                 ? readingRepository.findBySiteOwnerIdAndTimestampBetween(ownerId, range.from(), range.to(), pageable)
                 : readingRepository.findBySiteOwnerIdAndBatteryIdAndTimestampBetween(
