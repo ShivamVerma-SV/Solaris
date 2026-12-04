@@ -90,7 +90,7 @@ Solaris/
 ├── frontend/                Angular source, tests, Nginx config, and Dockerfile
 ├── docs/                    Team contribution workflow and review screenshots
 ├── submission/              Local review deck and reports, ignored by Git
-├── output/api/              Postman collection and the latest live API test report
+├── output/api/              Postman collection and a reference live API report
 ├── output/pdf/              API/architecture guide
 ├── compose.yaml             Production-style full-stack Compose definition
 ├── compose.dev.yaml         Optional database ports for local IDE development
@@ -137,10 +137,10 @@ No database, Redis, or JWT secret is embedded in the frontend. Angular uses the 
 ### Start the complete application
 
 ```bash
-docker compose up --build -d
+docker compose up --build --wait
 ```
 
-The first build downloads the pinned Gradle distribution, Java dependencies, npm packages, and base images. Follow startup and migration logs with:
+Compose waits for the services to become healthy. The first build downloads the pinned Gradle distribution, Java dependencies, npm packages, and base images. Follow startup and migration logs with:
 
 ```bash
 docker compose logs -f backend frontend
@@ -272,6 +272,8 @@ docker compose down
 
 ## Local development and debugging
 
+Install JDK 25 and Node.js 26.5 with npm 12.0.2 for this workflow. Compose can run PostgreSQL and Redis while Java and Angular run on the host.
+
 For IDE debugging or Angular's development server, set `DEVELOPMENT=true` and
 `SPRING_PROFILES_ACTIVE=development` in your local `.env`. Then publish PostgreSQL and Redis on
 loopback with the development-only override:
@@ -316,58 +318,51 @@ Public registration creates homeowners. Keep credentials in your local environme
 
 ## Testing and build verification
 
-The backend uses JUnit 6. Service tests exercise the business rules and MockMvc verifies HTTP behavior against H2 in PostgreSQL mode. The live HTTP script exercises a running stack with PostgreSQL and Redis.
+Run the commands below from the repository root. The backend uses JUnit 6. Service tests exercise the business rules, the architecture test checks layer dependencies, and MockMvc verifies HTTP behavior against H2 in PostgreSQL mode. Gradle also generates JaCoCo coverage.
 
 ```bash
-cd backend
-./gradlew clean test compileJava
-./gradlew jacocoTestReport
+(cd backend && ./gradlew clean test compileJava)
 ```
 
 Frontend checks use the committed lockfile:
 
 ```bash
-cd frontend
-npm ci
-npm test -- --watch=false
-npm run build
+(cd frontend && npm ci && npm test -- --watch=false && npm run build)
+(cd frontend && npm audit --omit=dev && npm audit)
 ```
 
-Container verification:
+### Live HTTP verification
+
+Run the live suite against a disposable stack. Set a dedicated `COMPOSE_PROJECT_NAME`, `POSTGRES_VOLUME_NAME`, and `REDIS_VOLUME_NAME` in your local `.env` to keep the test stack separate from existing application data. Prepare the other values as described in [Docker setup](#docker-setup).
 
 ```bash
 docker compose config --quiet
-docker compose build
-docker compose up -d
-docker compose ps
+docker compose -f compose.yaml -f compose.dev.yaml config --quiet
+docker compose up --build --wait
 curl --fail http://localhost/health
 curl --fail http://localhost/login >/dev/null
 curl --fail http://localhost/admin/users >/dev/null
+python3 backend/scripts/live_api_e2e.py
 ```
 
-The final URL checks confirm both static serving and Angular nested-route fallback. Run the live HTTP suite from the repository root against a disposable default Compose stack. The script uses the local database configuration to create fixtures, promote a temporary admin, test both roles, and clean up.
+The URL checks verify static serving and Angular deep-link fallback. The HTTP suite uses the running PostgreSQL and Redis services to test registration, login, role restrictions, refresh and logout, resource management, telemetry and reports. It creates and removes its test fixtures.
 
-```bash
-SOLARIS_BASE_URL=http://localhost python3 backend/scripts/live_api_e2e.py
-```
-
-It writes its assertion report to `output/api/live-api-test-report.json` and removes its own PostgreSQL fixtures after the run.
+The default URL is `http://localhost`, and the report is written to the ignored path `submission/live-api-test-report.json`. Use `SOLARIS_BASE_URL` for a different published port or `SOLARIS_REPORT_PATH` for a different report location. If you used extra Compose files, set `COMPOSE_FILE` to the same files before running the script so its database commands reach the test stack.
 
 ### Review 2 verification results
 
-Verified on 3 December 2026 using an isolated Compose deployment and disposable data.
+Rechecked on 5 December 2026 from a fresh GitHub clone. Nginx served the application on port 80 with disposable PostgreSQL and Redis volumes.
 
 | Check | Actual result |
 | --- | --- |
-| Backend compilation and JUnit 6 | 52 passed, 0 failed, 0 skipped across 14 test classes |
-| Angular and Vitest | 16 passed, 0 failed across 7 spec files |
-| Angular production build | Passed. Initial bundle was 335.29 kB before transfer compression. |
-| Docker Compose | Both Compose configurations validated. PostgreSQL, Redis, Spring Boot and Nginx reached healthy status in the review stack. |
-| Live HTTP suite | 127 of 127 checks passed against PostgreSQL and Redis, including refresh rotation, logout revocation and homeowner data isolation. |
-| Browser smoke checks | 8 passed, including both role redirects, dashboard workflows, a persisted alert and table checks at 390 px. |
-| Backend coverage | JaCoCo measured 550/915 lines (60.1%) and 111/282 branches (39.4%). |
-
-The layer-separation follow-up on 4 December 2026 passed **61 JUnit 6 tests** across 16 classes, with 0 failures and 0 skipped. Java compilation, 16 Angular tests, the production build and all 127 live HTTP checks against the rebuilt PostgreSQL and Redis stack also passed. JaCoCo measured 578/922 lines (62.7%) and 114/272 branches (41.9%).
+| Backend compilation and JUnit 6 | 61 passed, 0 failed, 0 skipped across 17 test classes. |
+| Angular and Vitest | 16 passed, 0 failed across 7 spec files. The Angular production build passed. |
+| Docker Compose | Both Compose configurations validated. All four services reported healthy. |
+| Live HTTP suite | 127 of 127 passed against PostgreSQL and Redis. |
+| Browser smoke checks | 10 passed, including invalid login, both role redirects, responsive tables, reports, a scheduled alert and sign-out. |
+| Administrator bootstrap | Created an administrator and verified login through port 80. |
+| npm audits | Zero known vulnerabilities in the production and full dependency scans. |
+| Backend coverage | JaCoCo measured 578/922 (62.7%) lines and 114/272 (41.9%) branches. |
 
 Gradle writes its HTML test report to `backend/build/reports/tests/test/index.html` and JaCoCo coverage to `backend/build/reports/jacoco/test/html/index.html`. To reproduce the frontend's JUnit XML, create `submission/` from the repository root and run this command from `frontend/`.
 
